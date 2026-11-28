@@ -1,0 +1,107 @@
+{
+  "query": {
+    "mode": "information",
+    "checked_at": "2026-11-28",
+    "coverage": {
+      "statement": "演示数据，名称、引文和链接均为虚构。",
+      "stop_reason": "示例结束"
+    },
+    "target": "mentor",
+    "conditions": {
+      "direction": "城市遥感",
+      "school": "接受外校本科生"
+    },
+    "hard_conditions": [
+      "direction",
+      "school"
+    ]
+  },
+  "results": [
+    {
+      "name": "林老师（示例）",
+      "college": "示例大学",
+      "direction": "城市遥感",
+      "undergrad_statement": "欢迎本校及外校本科生参与研究。",
+      "conditions": {
+        "direction": {
+          "status": "meets",
+          "quote": "我们研究城市热岛的遥感观测方法。",
+          "source": "https://example.org/research"
+        },
+        "undergrad": {
+          "status": "meets",
+          "quote": "欢迎本校及外校本科生参与研究。",
+          "source": "https://example.org/apply"
+        },
+        "grade": {
+          "status": "unknown"
+        },
+        "school": {
+          "status": "meets",
+          "quote": "欢迎本校及外校本科生参与研究。",
+          "source": "https://example.org/apply"
+        },
+        "time": {
+          "status": "unknown"
+        }
+      },
+      "recency": {
+        "status": "deadline_open",
+        "deadline_at": "2026-11-30",
+        "quote": "本期申请截止日期为 2026 年 11 月 30 日。",
+        "source": "https://example.org/call",
+        "published_at": "2026-11-01",
+        "checked_at": "2026-11-28"
+      },
+      "unknowns": [
+        "每周投入"
+      ],
+      "sources": [
+        {
+          "label": "团队主页",
+          "url": "https://example.org/team"
+        }
+      ],
+      "group": "confirmed"
+    },
+    {
+      "name": "周老师（示例）",
+      "college": "示例大学",
+      "direction": "城市遥感",
+      "undergrad_statement": "未找到本科生招募说明。",
+      "conditions": {
+        "direction": {
+          "status": "meets",
+          "quote": "我们研究城市热岛的遥感观测方法。",
+          "source": "https://example.org/research"
+        },
+        "undergrad": {
+          "status": "unknown"
+        },
+        "grade": {
+          "status": "unknown"
+        },
+        "school": {
+          "status": "unknown"
+        },
+        "time": {
+          "status": "unknown"
+        }
+      },
+      "recency": {
+        "status": "none_found"
+      },
+      "unknowns": [
+        "本科生资格",
+        "校籍要求"
+      ],
+      "sources": [
+        {
+          "label": "团队研究介绍",
+          "url": "https://example.org/second-team"
+        }
+      ],
+      "group": "pending"
+    }
+  ]
+}

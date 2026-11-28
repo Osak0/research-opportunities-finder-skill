@@ -63,6 +63,8 @@
 {
   "query": {
     "mode": "information",
+    "target": "mentor",
+    "hard_conditions": ["direction", "grade"],
     "text": "学生原始请求",
     "conditions": {"direction": "...", "grade": "大二"},
     "coverage": {
@@ -80,7 +82,17 @@
 }
 ```
 
-`results` 每条字段：
+### 检索对象与硬条件
+
+`query.target` 取 `mentor`、`project`、`mixed` 或 `directions`。混合名单逐条填写 `kind: mentor` 或 `kind: project`。导师可以保留资格待确认组；项目必须有本科生招募依据，只收录明确匹配。只看已确认时设置 `query.confirmed_only: true`。
+
+`query.hard_conditions` 只列学生明确要求的键，无硬条件时写 `[]`。每个键对应 `result.conditions` 里的证据对象，确认组逐项要求 `meets`，所有组都排除硬条件冲突。可以为额外硬条件单列证据。保留键 `current_open` 直接核对招募时效。检索时同时保留原始请求与自然语言条件，便于检查是否漏标硬条件。
+
+### 方向探索
+
+`target: directions` 时将硬条件设为空列表。每条方向包含名称 `name`、通俗解释 `explanation`、公开课题实例 `research_example`、入门问题 `first_question` 和 `sources`。实例链接应能定位到实际课题。CSV 每行一个方向；Word 按输入顺序列出。学生转为筛选招募机会时再建立导师或项目名单。[方向探索示例](../examples/directions.json)
+
+### 导师与项目记录
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
@@ -128,9 +140,12 @@
 |---|---|
 | `deadline_open` | 明确有效期（未截止） |
 | `long_term` | 长期接收 |
+| `quota_open` | 本期名额已核实，原文明确本期仍有名额且在查询日核查 |
 | `posted_quota_tbd` | 曾发布-当前名额待确认 |
 | `deadline_expired` | 已截止 |
 | `none_found` | 未找到本科生招募信息 |
+
+有明确截止日时，在 `recency.deadline_at` 填写 `YYYY-MM-DD`，并保留原句。导出时以本轮 `query.checked_at` 和截止日核对状态，各条核查日均须早于或等于本轮日期；换格式时沿用同一核查日。证据核查日期依次取证据自身、候选和本轮日期。`quota_open` 需显式填写与本轮日期一致的 `recency.checked_at`。
 
 `group` 枚举与展示标签：
 
@@ -152,16 +167,17 @@
 name, college, lab, title, direction, topic, undergrad_statement,
 direction_status, undergrad_status, grade_status, school_status, time_status,
 recency_status, unknowns, group, fit_notes, recommendation, sources, notes,
-query_mode, coverage_statement, checked_at
+query_mode, coverage_statement, checked_at, kind, deadline_at, evidence
 ```
 
 规则：
 
+- 候选行的 `evidence` 单元格逐行列出条件和时效、状态、原句、直达链接、核查日及已知发布日期；可在 Excel 中启用自动换行。
 - 文件编码 **UTF-8 with BOM（`utf-8-sig`）**，Excel 直接打开不乱码。
 - 列表字段用中文分号 `；` 连接；来源写成 `标签：URL`，多条来源也用 `；` 连接。
 - `query_mode` 显示中文模式标签（`信息展示` / `匹配模式`），不直接写 JSON 枚举。
 - 空结果也写出表头，不生成 0 字节文件。
-- 换行、逗号、引号由 CSV writer 负责转义，不手工拼接。
+- 换行、逗号、引号由 CSV writer 负责转义。以公式符号起始的单元格会加单引号，Excel 按文本展示原值。
 
 ## 4. DOCX
 
@@ -170,7 +186,7 @@ query_mode, coverage_statement, checked_at
 - 按“明确匹配 → 资格待确认 → 待核实线索”分组；组内按本轮顺序。
 - 每条含候选名称、机构/实验室、职称、方向、课题、本科生招募、条件判断、时效、待确认项、匹配说明、推荐、备注、来源。
 - 检索条件与条件判断使用中文标签（研究方向/本科生资格/年级/校籍/时间），不直接展示 JSON 字段名。
-- 来源写成可点击超链接；URL 原样保留，便于复核。
+- 条件和时效逐项列出原句、直达链接、核查日及已知发布日期；总来源另列，链接均可点击。
 - 空结果或没有 `confirmed` 时写“本轮没有明确匹配”，并说明零结果是有效结果；找导师且仍有 `pending` / `lead` 时，注明“以下为资格待确认/待核实线索，不代表已确认机会”。不能生成空白文档。
 
 ## 5. 导出命令
@@ -182,4 +198,9 @@ python scripts/export_results.py results.json --out-dir out --formats csv,docx
 - 默认格式 `csv,docx`；只导一种时用 `--formats csv` 或 `--formats docx`。
 - 输出固定为 `out/results.csv`、`out/results.docx`。
 - 只换格式时，输入同一份 `results.json`；不得为导出重新筛选或改写结果。
-- 导出前会运行 `validate_results`：缺 `results`、缺来源、缺 `unknowns`、非法 `group` 或状态、肯定判断缺原句/直达页面、`confirmed` 含冲突条件或使用 `deadline_expired`/`none_found` 时效、`pending` 使用 `deadline_expired`、`undergrad` 明确满足却标 `none_found`，都会直接报错，消息带字段名。
+- 文件写入临时目录后统一发布。若 Word 占用输出文件，关闭文档后可重试。同一输出目录同时只允许一个发布操作。进程意外中断后若留下 `.results-export.lock`，确认没有导出进程再检查其中保存的旧结果，恢复或移走该目录后重试。
+- `--check` 只校验输入。错误会指向具体字段；对话中的分组和导出应使用同一份校验通过的结果。
+
+### 旧结果迁移
+
+已有非空结果需根据原始请求补齐 `query.target` 和 `query.hard_conditions`。对有截止日的公告，从已保存的原句或原始页面补入 `recency.deadline_at`。保留原有核查日；证据不足时重新核验或修正分组。原格式的空名单可直接导出。

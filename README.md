@@ -23,6 +23,16 @@ Skill 按 [结果格式](references/result-format.md) 和 [JSON Schema](assets/r
 python scripts/export_results.py results.json --out-dir out --formats csv,docx
 ```
 
+可先运行仓库内的虚构样例。两个输出目录分别保存导师名单与方向卡片。
+
+```bash
+python scripts/export_results.py examples/mentors.json --check
+python scripts/export_results.py examples/mentors.json --out-dir out/mentors
+python scripts/export_results.py examples/directions.json --out-dir out/directions
+```
+
+候选 CSV 在同一行保留条件原句和直达链接；Word 可点击每项判断旁的链接核对原文。已有 JSON 的新字段见[旧结果迁移](references/result-format.md#旧结果迁移)。维护者可运行 `python -m unittest discover -s tests -v` 复核分组、日期和两种导出。
+
 ## 文件说明
 
 | 文件 | 用途 |
