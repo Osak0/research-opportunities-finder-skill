@@ -31,6 +31,7 @@ STATUS_LABELS = {
     "unknown": "未说明",
 }
 RECENCY_LABELS = {
+    "not_yet_open": "尚未开放申请",
     "deadline_open": "明确有效期（未截止）",
     "quota_open": "本期名额已核实",
     "long_term": "长期接收",
@@ -84,8 +85,17 @@ CSV_COLUMNS = [
     "kind",
     "deadline_at",
     "evidence",
+    "opens_at",
+    "application_quote",
+    "application_source",
+    "application_url",
+    "application_checked_at",
 ]
 CONDITION_FIELDS = ("direction", "undergrad", "grade", "school", "time")
+COVERAGE_LABELS = {
+    "scope": "检索范围", "discovered": "发现条目数", "read_in_depth": "精读条目数",
+    "verified": "已核验条目数", "failed_pages": "未能核验的页面", "stop_reason": "停止原因",
+}
 
 
 def load_results(path: str) -> dict:
@@ -161,6 +171,29 @@ def validate_evidence(item, path, statuses, without_evidence, snapshot):
         required_text(item["published_at"], f"{path}.published_at")
 
 
+def validate_window(recency, path, snapshot):
+    """Check the published application window on the original query date."""
+    status = recency["status"]
+    opens = recency.get("opens_at")
+    deadline = recency.get("deadline_at")
+    if opens is not None or status == "not_yet_open":
+        iso_date(opens, f"{path}.opens_at")
+    if deadline is not None or status in ("deadline_open", "deadline_expired"):
+        iso_date(deadline, f"{path}.deadline_at")
+    if opens and deadline and opens > deadline:
+        raise ValueError(f"{path}.deadline_at: cannot precede opens_at")
+    if opens and opens > snapshot:
+        expected = "not_yet_open"
+    elif deadline:
+        expected = "deadline_open" if snapshot <= deadline else "deadline_expired"
+    elif status == "not_yet_open":
+        raise ValueError(f"{path}.opens_at: opening must be after the query date")
+    else:
+        return
+    if status != expected:
+        raise ValueError(f"{path}.status: expected {expected} on {snapshot}")
+
+
 def validate_candidate(result, path, query, target):
     for key in ("college", "direction", "undergrad_statement"):
         required_text(result.get(key), f"{path}.{key}")
@@ -193,21 +226,14 @@ def validate_candidate(result, path, query, target):
     field = f"{path}.recency"
     validate_evidence(recency, field, RECENCY_LABELS, "none_found", query["checked_at"])
     status = recency["status"]
-    if status in ("deadline_open", "deadline_expired"):
-        deadline = iso_date(recency.get("deadline_at"), f"{field}.deadline_at")
-        # Use the query snapshot even if the supporting page was visited earlier.
-        expected = "deadline_open" if deadline >= date.fromisoformat(query["checked_at"]) else "deadline_expired"
-        if status != expected:
-            raise ValueError(f"{field}.status: expected {expected} on {query['checked_at']}")
-    elif recency.get("deadline_at") is not None:
-        raise ValueError(f"{field}.deadline_at: use a deadline status when a deadline is known")
+    validate_window(recency, field, query["checked_at"])
     if status == "quota_open":
         if recency.get("checked_at") != query["checked_at"]:
             raise ValueError(f"{field}.checked_at: current quota must be verified on the query date")
     if group == "confirmed" and "current_open" in hard and status not in ("deadline_open", "quota_open"):
         raise ValueError(f"{field}.status: current_open requires an open deadline or verified current quota")
-    if status == "deadline_expired" and "current_open" in hard:
-        raise ValueError(f"{field}.status: expired conflicts with hard condition current_open")
+    if status in ("deadline_expired", "not_yet_open") and "current_open" in hard:
+        raise ValueError(f"{field}.status: {status} conflicts with hard condition current_open")
     if status == "deadline_expired" and group in ("confirmed", "pending"):
         raise ValueError(f"{path}.group: expired opportunity cannot be confirmed or pending")
     if status == "none_found" and (group == "confirmed" or conditions["undergrad"]["status"] == "meets"):
@@ -215,6 +241,17 @@ def validate_candidate(result, path, query, target):
     unknowns = result.get("unknowns")
     if not isinstance(unknowns, list) or any(not isinstance(x, str) for x in unknowns):
         raise ValueError(f"{path}.unknowns: required array of strings")
+    if "application" in result:
+        application = result["application"]
+        field = f"{path}.application"
+        if not isinstance(application, dict):
+            raise ValueError(f"{field}: expected object")
+        required_text(application.get("quote"), f"{field}.quote")
+        check_url(application.get("source"), f"{field}.source")
+        if "url" in application:
+            check_url(application["url"], f"{field}.url")
+        if application.get("checked_at") is not None:
+            check_snapshot_date(application["checked_at"], f"{field}.checked_at", query["checked_at"])
 
 
 def validate_results(data: dict) -> None:
@@ -229,6 +266,15 @@ def validate_results(data: dict) -> None:
     if not isinstance(coverage, dict):
         raise ValueError("query.coverage: required object")
     required_text(coverage.get("statement"), "query.coverage.statement")
+    for key in ("discovered", "read_in_depth", "verified"):
+        if key in coverage and (type(coverage[key]) is not int or coverage[key] < 0):
+            raise ValueError(f"query.coverage.{key}: expected a non-negative integer")
+    for key in ("scope", "stop_reason"):
+        if key in coverage and not isinstance(coverage[key], str):
+            raise ValueError(f"query.coverage.{key}: expected text")
+    failed = coverage.get("failed_pages", [])
+    if not isinstance(failed, list) or any(not isinstance(page, str) for page in failed):
+        raise ValueError("query.coverage.failed_pages: expected an array of page descriptions")
     if not isinstance(query.get("conditions", {}), dict):
         raise ValueError("query.conditions: expected object")
     results = data.get("results")
@@ -309,6 +355,8 @@ def evidence_lines(result, query):
         parts = [labels[entry["status"]]]
         if entry.get("quote"):
             parts.append(f"「{entry['quote']}」")
+        if entry.get("opens_at"):
+            parts.append(f"开放 {entry['opens_at']}")
         if entry.get("deadline_at"):
             parts.append(f"截止 {entry['deadline_at']}")
         if entry.get("published_at"):
@@ -333,10 +381,18 @@ def write_csv(data: dict, path: str) -> None:
             )
             rows.append(row)
             continue
+        application = result.get("application", {})
         rows.append(
             {
                 "kind": result.get("kind", query["target"]),
+                "opens_at": result["recency"].get("opens_at"),
                 "deadline_at": result["recency"].get("deadline_at"),
+                "application_quote": application.get("quote"),
+                "application_source": application.get("source"),
+                "application_url": application.get("url"),
+                "application_checked_at": (
+                    application.get("checked_at") or result.get("checked_at") or query["checked_at"]
+                ) if application else None,
                 "evidence": "\n".join(
                     f"{label}：{summary} {url or ''}".rstrip()
                     for label, summary, url in evidence_lines(result, query)
@@ -365,11 +421,29 @@ def write_csv(data: dict, path: str) -> None:
                 "checked_at": result.get("checked_at") or query["checked_at"],
             }
         )
+    _write_csv_rows(path, DIRECTION_COLUMNS if directions else CSV_COLUMNS, rows)
+
+
+def write_coverage(data: dict, path: str) -> None:
+    """A single query-level record, including when the result list is empty."""
+    validate_results(data)
+    query = data["query"]
+    coverage = query["coverage"]
+    row = {
+        "checked_at": query["checked_at"], "mode": MODE_LABELS[query["mode"]],
+        "result_count": len(data["results"]), "statement": coverage["statement"],
+        **{key: coverage.get(key) for key in COVERAGE_LABELS},
+    }
+    row["failed_pages"] = "\n".join(coverage.get("failed_pages", []))
+    _write_csv_rows(path, list(row), [row])
+
+
+def _write_csv_rows(path, columns, rows):
     parent = os.path.dirname(os.path.abspath(path))
     if parent:
         os.makedirs(parent, exist_ok=True)
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=DIRECTION_COLUMNS if directions else CSV_COLUMNS)
+        writer = csv.DictWriter(f, fieldnames=columns)
         writer.writeheader()
         for row in rows:
             # Excel interprets formula prefixes even in a quoted CSV field.
@@ -446,8 +520,12 @@ def _build_docx_parts(data: dict) -> dict:
     body.append(_paragraph(_run(f"核查日期：{query['checked_at']}"), 60))
     if coverage.get("statement"):
         body.append(_paragraph(_run(f"覆盖说明：{coverage['statement']}"), 60))
-    if coverage.get("stop_reason"):
-        body.append(_paragraph(_run(f"停止原因：{coverage['stop_reason']}"), 60))
+    for key, label in COVERAGE_LABELS.items():
+        value = coverage.get(key)
+        if isinstance(value, list):
+            value = "；".join(value)
+        if value is not None and value != "":
+            body.append(_paragraph(_run(f"{label}：{value}"), 60))
     body.append(_paragraph(_run("", size=10), 40))
 
     directions = query.get("target") == "directions"
@@ -519,6 +597,15 @@ def _build_docx_parts(data: dict) -> dict:
                     if url:
                         runs += _hyperlink(f"  {url}", source_rel(url))
                     body.append(_paragraph(runs, 40))
+                if "application" in result:
+                    app = result["application"]
+                    checked = app.get("checked_at") or result.get("checked_at") or query["checked_at"]
+                    runs = _run("申请说明：", bold=True) + _run(f"「{app['quote']}」 · 核查 {checked}  ")
+                    runs += _hyperlink(f"公告原文：{app['source']}", source_rel(app["source"]))
+                    body.append(_paragraph(runs, 40))
+                    if app.get("url"):
+                        link = _hyperlink(app["url"], source_rel(app["url"]))
+                        body.append(_paragraph(_run("公告所列申请入口：", bold=True) + link, 40))
             source_runs = [_run("来源：", bold=True)]
             for index, source in enumerate(result["sources"]):
                 if index:
@@ -625,18 +712,23 @@ def publish_files(staged: list[Path], out: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    outputs = {
+        "csv": ("results.csv", write_csv),
+        "docx": ("results.docx", write_docx),
+        "coverage": ("coverage.csv", write_coverage),
+    }
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", help="result JSON produced by the skill")
     parser.add_argument("--out-dir", default=".", help="output directory (default: .)")
     parser.add_argument(
         "--formats",
         default="csv,docx",
-        help="comma-separated formats: csv,docx (default: csv,docx)",
+        help="comma-separated outputs: csv,docx,coverage (default: csv,docx)",
     )
     parser.add_argument("--check", action="store_true", help="validate input without writing files")
     args = parser.parse_args(argv)
     formats = [item.strip().lower() for item in args.formats.split(",") if item.strip()]
-    unknown = [item for item in formats if item not in ("csv", "docx")]
+    unknown = [item for item in formats if item not in outputs]
     if unknown:
         parser.error(f"unknown format(s): {', '.join(unknown)}")
     if not formats:
@@ -649,12 +741,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         out = Path(args.out_dir)
         out.mkdir(parents=True, exist_ok=True)
-        writers = {"csv": write_csv, "docx": write_docx}
         with TemporaryDirectory(dir=out) as temp:
             staged = []
             for fmt in dict.fromkeys(formats):
-                file = Path(temp) / f"results.{fmt}"
-                writers[fmt](data, str(file))
+                filename, writer = outputs[fmt]
+                file = Path(temp) / filename
+                writer(data, str(file))
                 staged.append(file)
             publish_files(staged, out)
             for file in staged:

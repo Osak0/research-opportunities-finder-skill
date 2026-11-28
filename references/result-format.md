@@ -105,7 +105,8 @@
 | `topic` | 否 | 具体课题或本轮可说的研究主题 |
 | `undergrad_statement` | 是 | 本科生招募原文；没有时写“未找到……” |
 | `conditions` | 是 | 五个条件对象：`direction`、`undergrad`、`grade`、`school`、`time` |
-| `recency` | 是 | 时效对象 |
+| `recency` | 是 | 时效对象，申请开放日写 `opens_at`，截止日写 `deadline_at` |
+| `application` | 否 | 公告申请指引。`quote` 保存投递方式及材料原句，`source` 指向该公告，可选 `url` 指向公告明确给出的申请表单，可选 `checked_at` 记录核查日 |
 | `unknowns` | 是 | 待确认项数组 |
 | `sources` | 是 | 至少一条 `{label, url, published_at?, checked_at?}` |
 | `group` | 是 | `confirmed` / `pending` / `lead` |
@@ -138,12 +139,15 @@
 
 | JSON 值 | 中文展示 |
 |---|---|
+| `not_yet_open` | 已公告，尚未到申请开放日 |
 | `deadline_open` | 明确有效期（未截止） |
 | `long_term` | 长期接收 |
 | `quota_open` | 本期名额已核实，原文明确本期仍有名额且在查询日核查 |
 | `posted_quota_tbd` | 曾发布-当前名额待确认 |
 | `deadline_expired` | 已截止 |
 | `none_found` | 未找到本科生招募信息 |
+
+核查日早于 `opens_at` 时使用 `not_yet_open`，有无截止日均可。核查日到达开放日后，按截止日或本期名额证据重新判断。只有项目入组日时，留空 `opens_at`。
 
 有明确截止日时，在 `recency.deadline_at` 填写 `YYYY-MM-DD`，并保留原句。导出时以本轮 `query.checked_at` 和截止日核对状态，各条核查日均须早于或等于本轮日期；换格式时沿用同一核查日。证据核查日期依次取证据自身、候选和本轮日期。`quota_open` 需显式填写与本轮日期一致的 `recency.checked_at`。
 
@@ -167,7 +171,8 @@
 name, college, lab, title, direction, topic, undergrad_statement,
 direction_status, undergrad_status, grade_status, school_status, time_status,
 recency_status, unknowns, group, fit_notes, recommendation, sources, notes,
-query_mode, coverage_statement, checked_at, kind, deadline_at, evidence
+query_mode, coverage_statement, checked_at, kind, deadline_at, evidence,
+opens_at, application_quote, application_source, application_url, application_checked_at
 ```
 
 规则：
@@ -181,7 +186,7 @@ query_mode, coverage_statement, checked_at, kind, deadline_at, evidence
 
 ## 4. DOCX
 
-- 标题：本科生科研机会发现结果。
+- Word 头部包含已记录的范围、发现/精读/核验数、失败页面和停止原因，零条结果也保留这些信息。申请说明附原文可点击链接，另列公告中已核实的报名入口。
 - 头部：模式、检索条件、核查日期、覆盖说明、停止原因。
 - 按“明确匹配 → 资格待确认 → 待核实线索”分组；组内按本轮顺序。
 - 每条含候选名称、机构/实验室、职称、方向、课题、本科生招募、条件判断、时效、待确认项、匹配说明、推荐、备注、来源。
@@ -196,7 +201,7 @@ python scripts/export_results.py results.json --out-dir out --formats csv,docx
 ```
 
 - 默认格式 `csv,docx`；只导一种时用 `--formats csv` 或 `--formats docx`。
-- 输出固定为 `out/results.csv`、`out/results.docx`。
+- `--formats csv,docx,coverage` 额外生成 `out/coverage.csv`。覆盖表每次查询占一行，包括核查日、结果数、范围、计数、失败页面和停止原因。未记录的计数留空，实际为零时填 0。`--formats coverage` 可以单独生成该表。
 - 只换格式时，输入同一份 `results.json`；不得为导出重新筛选或改写结果。
 - 文件写入临时目录后统一发布。若 Word 占用输出文件，关闭文档后可重试。同一输出目录同时只允许一个发布操作。进程意外中断后若留下 `.results-export.lock`，确认没有导出进程再检查其中保存的旧结果，恢复或移走该目录后重试。
 - `--check` 只校验输入。错误会指向具体字段；对话中的分组和导出应使用同一份校验通过的结果。

@@ -33,6 +33,67 @@ def project():
 
 
 class ContractTests(unittest.TestCase):
+    def test_application_window_across_both_boundaries(self):
+        data = example("projects")
+        recency = data["results"][0]["recency"]
+        recency["opens_at"] = "2026-11-29"
+        with self.assertRaisesRegex(ValueError, "expected not_yet_open"):
+            validate_results(data)
+        recency["status"] = "not_yet_open"
+        with self.assertRaisesRegex(ValueError, "current_open"):
+            validate_results(data)
+        data["query"]["hard_conditions"].remove("current_open")
+        validate_results(data)
+        for day in ("2026-11-29", "2026-11-30"):
+            data["query"]["checked_at"] = day
+            recency["status"] = "deadline_open"
+            validate_results(data)
+        data["query"]["checked_at"] = "2026-12-01"
+        with self.assertRaisesRegex(ValueError, "expected deadline_expired"):
+            validate_results(data)
+
+    def test_known_opening_without_deadline(self):
+        data = project()
+        data["query"]["hard_conditions"] = []
+        recency = data["results"][0]["recency"]
+        del recency["deadline_at"]
+        recency.update(status="not_yet_open", opens_at="2026-12-01")
+        validate_results(data)
+        data["query"]["checked_at"] = "2026-12-01"
+        with self.assertRaisesRegex(ValueError, "opens_at"):
+            validate_results(data)
+
+    def test_window_rejects_reversed_or_invalid_dates(self):
+        data = example("projects")
+        recency = data["results"][0]["recency"]
+        for opens, field in (("2026-12-01", "deadline_at"), ("2026-02-30", "opens_at")):
+            with self.subTest(opens=opens), self.assertRaisesRegex(ValueError, field):
+                recency["opens_at"] = opens
+                validate_results(data)
+
+    def test_future_intake_excluded_from_every_current_open_group(self):
+        data = project()
+        data["query"]["target"] = "mentor"
+        result = data["results"][0]
+        result["recency"].update(opens_at="2026-11-29", status="not_yet_open")
+        for group in ("confirmed", "pending", "lead"):
+            with self.subTest(group=group), self.assertRaisesRegex(ValueError, "current_open"):
+                result["group"] = group
+                validate_results(data)
+
+    def test_application_fields_require_attribution(self):
+        for field, invalid in (("url", "portal"), ("source", None), ("quote", " "), ("checked_at", "2026-12-01")):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, rf"application\.{field}"):
+                data = example("projects")
+                data["results"][0]["application"][field] = invalid
+                validate_results(data)
+
+    def test_coverage_rejects_malformed_counts_and_pages(self):
+        for key, value in (("discovered", True), ("verified", -1), ("read_in_depth", "6"), ("failed_pages", "x")):
+            with self.subTest(field=key), self.assertRaisesRegex(ValueError, key):
+                data = project()
+                data["query"]["coverage"][key] = value
+                validate_results(data)
     def test_project_requires_every_hard_condition(self):
         data = project()
         validate_results(data)
@@ -218,6 +279,56 @@ class ExportTests(unittest.TestCase):
             for value in (e["quote"], e["source"], e["checked_at"], e["published_at"]):
                 self.assertIn(value, rows[0]["evidence"])
                 self.assertIn(value, "".join(paras[0].itertext()))
+
+    def test_project_application_and_window_survive_both_exports(self):
+        data = example("projects")
+        result = data["results"][0]
+        app = result["application"]
+        app["url"] += "?program=demo&round=1"
+        rows, doc, targets = self.export(data)
+        self.assertEqual(rows[0]["opens_at"], result["recency"]["opens_at"])
+        self.assertEqual(rows[0]["application_quote"], app["quote"])
+        self.assertEqual(rows[0]["application_url"], app["url"])
+        self.assertEqual(rows[0]["application_source"], app["source"])
+        self.assertEqual(rows[0]["application_checked_at"], app["checked_at"])
+        parents = [p for p in doc.iter(W + "p") if app["quote"] in "".join(p.itertext())]
+        self.assertEqual(len(parents), 1)
+        self.assertIn(app["source"], [targets[h.get(R + "id")] for h in parents[0].iter(W + "hyperlink")])
+        self.assertIn(app["url"], targets.values())
+        self.assertIn(result["recency"]["opens_at"], "".join(doc.itertext()))
+
+    def test_mail_application_with_no_form(self):
+        data = example("projects")
+        app = data["results"][0]["application"]
+        app.pop("url")
+        app.pop("checked_at")
+        app["quote"] = "将个人简历发送至公告列出的邮箱。"
+        rows, doc, _ = self.export(data)
+        self.assertEqual(rows[0]["application_url"], "")
+        self.assertEqual(rows[0]["application_checked_at"], data["query"]["checked_at"])
+        self.assertIn(app["quote"], "".join(doc.itertext()))
+        self.assertNotIn("公告所列申请入口", "".join(doc.itertext()))
+
+    def test_zero_results_preserve_query_level_coverage(self):
+        data = example("projects")
+        data["results"] = []
+        coverage = data["query"]["coverage"]
+        coverage["verified"] = 0
+        del coverage["read_in_depth"]
+        rows, doc, _ = self.export(data)
+        self.assertEqual(rows, [])
+        self.assertFalse((self.out / "coverage.csv").exists())
+        word = "".join(doc.itertext())
+        for value in (coverage["scope"], coverage["failed_pages"][0], coverage["stop_reason"], "已核验条目数：0"):
+            self.assertIn(value, word)
+        proc = self.cli(data, "--formats", "coverage")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with (self.out / "coverage.csv").open(encoding="utf-8-sig", newline="") as f:
+            (row,) = csv.DictReader(f)
+        self.assertEqual(row["result_count"], "0")
+        self.assertEqual(row["verified"], "0")
+        self.assertEqual(row["read_in_depth"], "")
+        self.assertEqual(row["failed_pages"], coverage["failed_pages"][0])
 
     def test_directions_are_research_cards(self):
         data = example("directions")

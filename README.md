@@ -31,6 +31,14 @@ python scripts/export_results.py examples/mentors.json --out-dir out/mentors
 python scripts/export_results.py examples/directions.json --out-dir out/directions
 ```
 
+查看项目申请方式和检索覆盖情况，可以运行下面的示例。
+
+```bash
+python scripts/export_results.py examples/projects.json --out-dir out/projects --formats csv,docx,coverage
+```
+
+公告给出申请开放日时，技能会区分“尚未开放”和“现在可投”。Word 和候选 CSV 保留申请指引、材料原句及报名入口。可选的 `coverage.csv` 记录本轮查过的范围、数量、失败页面和停止原因，零结果也能复核。
+
 候选 CSV 在同一行保留条件原句和直达链接；Word 可点击每项判断旁的链接核对原文。已有 JSON 的新字段见[旧结果迁移](references/result-format.md#旧结果迁移)。维护者可运行 `python -m unittest discover -s tests -v` 复核分组、日期和两种导出。
 
 ## 文件说明

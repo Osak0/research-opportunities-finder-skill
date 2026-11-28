@@ -69,6 +69,7 @@
       "properties": {
         "status": {
           "enum": [
+            "not_yet_open",
             "deadline_open",
             "long_term",
             "posted_quota_tbd",
@@ -76,13 +77,14 @@
             "none_found",
             "quota_open"
           ],
-          "description": "deadline_open=明确有效期且未截止；long_term=长期接收；posted_quota_tbd=曾发布但当前名额待确认；deadline_expired=已截止；none_found=未找到本科生招募信息；quota_open=原文明确本期有名额且已在本轮核查。"
+          "description": "not_yet_open=已公布且尚未开放；deadline_open=已在有效期且未截止；long_term=长期接收；posted_quota_tbd=曾发布但当前名额待确认；deadline_expired=已截止；none_found=未找到本科生招募信息；quota_open=原文明确本期有名额且已在本轮核查。"
         },
         "quote": {"type": ["string", "null"]},
         "source": {"type": ["string", "null"]},
         "published_at": {"type": ["string", "null"]},
         "checked_at": {"$ref": "#/$defs/nullable_date"},
-        "deadline_at": {"$ref": "#/$defs/nullable_date"}
+        "deadline_at": {"$ref": "#/$defs/nullable_date"},
+        "opens_at": {"$ref": "#/$defs/nullable_date"}
       },
       "allOf": [
         {
@@ -94,8 +96,15 @@
             "properties": {"status": {"enum": ["deadline_open", "deadline_expired"]}},
             "required": ["status"]
           },
-          "then": {"properties": {"deadline_at": {"$ref": "#/$defs/date"}}, "required": ["deadline_at"]},
-          "else": {"properties": {"deadline_at": {"type": "null"}}}
+          "then": {"properties": {"deadline_at": {"$ref": "#/$defs/date"}}, "required": ["deadline_at"]}
+        },
+        {
+          "if": {"properties": {"status": {"const": "not_yet_open"}}},
+          "then": {"properties": {"opens_at": {"$ref": "#/$defs/date"}}, "required": ["opens_at"]}
+        },
+        {
+          "if": {"properties": {"status": {"enum": ["long_term", "posted_quota_tbd", "none_found", "quota_open"]}}},
+          "then": {"properties": {"deadline_at": {"type": "null"}}}
         },
         {
           "if": {"properties": {"status": {"const": "quota_open"}}},
@@ -152,6 +161,16 @@
           "additionalProperties": {"$ref": "#/$defs/condition"}
         },
         "recency": {"$ref": "#/$defs/recency"},
+        "application": {
+          "type": "object",
+          "required": ["quote", "source"],
+          "properties": {
+            "quote": {"$ref": "#/$defs/nonblank"},
+            "source": {"$ref": "#/$defs/page_url"},
+            "url": {"$ref": "#/$defs/page_url"},
+            "checked_at": {"$ref": "#/$defs/nullable_date"}
+          }
+        },
         "unknowns": {"type": "array", "items": {"type": "string"}, "description": "仍需学生确认或继续核验的条件"},
         "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source"}},
         "group": {
