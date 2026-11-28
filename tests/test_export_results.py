@@ -82,8 +82,17 @@ class ContractTests(unittest.TestCase):
                 validate_results(data)
 
     def test_application_fields_require_attribution(self):
-        for field, invalid in (("url", "portal"), ("source", None), ("quote", " "), ("checked_at", "2026-12-01")):
-            with self.subTest(field=field), self.assertRaisesRegex(ValueError, rf"application\.{field}"):
+        invalid_fields = (
+            ("url", "portal"),
+            ("url", "https://example.org:PORT/form"),
+            ("url", "https://example.org:65536/form"),
+            ("url", "https://example.org:0/form"),
+            ("source", None),
+            ("quote", " "),
+            ("checked_at", "2026-12-01"),
+        )
+        for field, invalid in invalid_fields:
+            with self.subTest(field=field, value=invalid), self.assertRaisesRegex(ValueError, rf"application\.{field}"):
                 data = example("projects")
                 data["results"][0]["application"][field] = invalid
                 validate_results(data)
@@ -284,7 +293,7 @@ class ExportTests(unittest.TestCase):
         data = example("projects")
         result = data["results"][0]
         app = result["application"]
-        app["url"] += "?program=demo&round=1"
+        app["url"] = "https://example.org:8443/application?program=demo&round=1"
         rows, doc, targets = self.export(data)
         self.assertEqual(rows[0]["opens_at"], result["recency"]["opens_at"])
         self.assertEqual(rows[0]["application_quote"], app["quote"])

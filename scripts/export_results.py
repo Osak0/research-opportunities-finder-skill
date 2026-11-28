@@ -143,7 +143,9 @@ def check_url(value, path):
     required_text(value, path)
     try:
         parts = urlsplit(value)
+        port = parts.port  # urllib validates the port only when accessed.
         if (parts.scheme in ("http", "https") and parts.hostname
+                and port != 0
                 and not any(c.isspace() for c in value)):
             return
     except ValueError:
