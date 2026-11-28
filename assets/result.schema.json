@@ -29,7 +29,7 @@
             "statement": {"$ref": "#/$defs/nonblank"}
           }
         },
-        "checked_at": {"$ref": "#/$defs/date"},
+        "checked_at": {"$ref": "#/$defs/nonblank"},
         "target": {"enum": ["mentor", "project", "mixed", "directions"]},
         "hard_conditions": {
           "type": "array",
@@ -54,7 +54,7 @@
         "quote": {"type": ["string", "null"], "description": "支撑该判断的原句；unknown 时为 null"},
         "source": {"type": ["string", "null"], "description": "原句所在的直达页面；unknown 时为 null"},
         "published_at": {"type": ["string", "null"]},
-        "checked_at": {"$ref": "#/$defs/nullable_date"}
+        "checked_at": {"type": ["string", "null"]}
       },
       "allOf": [
         {
@@ -82,7 +82,7 @@
         "quote": {"type": ["string", "null"]},
         "source": {"type": ["string", "null"]},
         "published_at": {"type": ["string", "null"]},
-        "checked_at": {"$ref": "#/$defs/nullable_date"},
+        "checked_at": {"type": ["string", "null"]},
         "deadline_at": {"$ref": "#/$defs/nullable_date"},
         "opens_at": {"$ref": "#/$defs/nullable_date"}
       },
@@ -90,13 +90,6 @@
         {
           "if": {"properties": {"status": {"not": {"const": "none_found"}}}},
           "then": {"$ref": "#/$defs/quoted_source"}
-        },
-        {
-          "if": {
-            "properties": {"status": {"enum": ["deadline_open", "deadline_expired"]}},
-            "required": ["status"]
-          },
-          "then": {"properties": {"deadline_at": {"$ref": "#/$defs/date"}}, "required": ["deadline_at"]}
         },
         {
           "if": {"properties": {"status": {"const": "not_yet_open"}}},
@@ -119,7 +112,7 @@
         "label": {"$ref": "#/$defs/nonblank"},
         "url": {"$ref": "#/$defs/page_url"},
         "published_at": {"type": ["string", "null"]},
-        "checked_at": {"$ref": "#/$defs/nullable_date"}
+        "checked_at": {"type": ["string", "null"]}
       }
     },
     "candidate": {
@@ -157,8 +150,7 @@
             "grade": {"$ref": "#/$defs/condition"},
             "school": {"$ref": "#/$defs/condition"},
             "time": {"$ref": "#/$defs/condition"}
-          },
-          "additionalProperties": {"$ref": "#/$defs/condition"}
+          }
         },
         "recency": {"$ref": "#/$defs/recency"},
         "application": {
@@ -180,7 +172,7 @@
         "fit_notes": {"type": "string", "description": "仅匹配模式填写；信息展示模式留空或写中性事实"},
         "recommendation": {"type": ["string", "null"], "description": "仅匹配模式且有区分依据时填写"},
         "notes": {"type": "string"},
-        "checked_at": {"$ref": "#/$defs/date"},
+        "checked_at": {"type": "string"},
         "kind": {"enum": ["mentor", "project"]}
       },
       "allOf": [
@@ -192,7 +184,11 @@
           "if": {"properties": {"group": {"enum": ["confirmed"]}}, "required": ["group"]},
           "then": {
             "properties": {
-              "conditions": {"additionalProperties": {"properties": {"status": {"enum": ["meets", "unknown"]}}}},
+              "conditions": {
+                "patternProperties": {
+                  "^(direction|undergrad|grade|school|time)$": {"properties": {"status": {"enum": ["meets", "unknown"]}}}
+                }
+              },
               "recency": {"properties": {"status": {"not": {"enum": ["deadline_expired", "none_found"]}}}}
             }
           }
@@ -227,6 +223,23 @@
         "notes": {"type": "string"}
       }
     },
+    "dated_result": {
+      "properties": {
+        "checked_at": {"$ref": "#/$defs/date"},
+        "conditions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/condition",
+            "properties": {"checked_at": {"$ref": "#/$defs/nullable_date"}}
+          }
+        },
+        "sources": {"items": {"properties": {"checked_at": {"$ref": "#/$defs/nullable_date"}}}},
+        "recency": {
+          "properties": {"checked_at": {"$ref": "#/$defs/nullable_date"}},
+          "if": {"properties": {"status": {"enum": ["deadline_open", "deadline_expired"]}}},
+          "then": {"required": ["deadline_at"], "properties": {"deadline_at": {"$ref": "#/$defs/date"}}}
+        }
+      }
+    },
     "date": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
     "nullable_date": {"anyOf": [{"$ref": "#/$defs/date"}, {"type": "null"}]},
     "nonblank": {"type": "string", "minLength": 1, "pattern": "\\S"},
@@ -238,8 +251,35 @@
   },
   "allOf": [
     {
-      "if": {"properties": {"results": {"minItems": 1}}},
-      "then": {"properties": {"query": {"required": ["target", "hard_conditions"]}}}
+      "if": {
+        "properties": {"query": {"anyOf": [{"required": ["target"]}, {"required": ["hard_conditions"]}]}}
+      },
+      "then": {
+        "properties": {
+          "query": {
+            "required": ["target", "hard_conditions"],
+            "properties": {"checked_at": {"$ref": "#/$defs/date"}}
+          },
+          "results": {"items": {"$ref": "#/$defs/dated_result"}}
+        }
+      },
+      "else": {
+        "properties": {
+          "results": {
+            "items": {
+              "properties": {
+                "recency": {
+                  "properties": {
+                    "status": {"not": {"enum": ["not_yet_open", "quota_open"]}},
+                    "opens_at": {"type": "null"},
+                    "deadline_at": {"type": "null"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     {
       "if": {

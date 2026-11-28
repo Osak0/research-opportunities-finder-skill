@@ -165,7 +165,7 @@
 
 ## 3. CSV
 
-固定表头（顺序固定）：
+新版候选名单的 CSV 表头如下。旧版快照保留截至 `checked_at` 的原有 22 列和列序。依赖固定表头的程序处理新版名单时，可用 `--legacy-csv` 取得相同列序。此选项用于导师和项目名单。
 
 ```text
 name, college, lab, title, direction, topic, undergrad_statement,
@@ -206,6 +206,8 @@ python scripts/export_results.py results.json --out-dir out --formats csv,docx
 - 文件写入临时目录后统一发布。若 Word 占用输出文件，关闭文档后可重试。同一输出目录同时只允许一个发布操作。进程意外中断后若留下 `.results-export.lock`，确认没有导出进程再检查其中保存的旧结果，恢复或移走该目录后重试。
 - `--check` 只校验输入。错误会指向具体字段；对话中的分组和导出应使用同一份校验通过的结果。
 
-### 旧结果迁移
+### 旧结果兼容
 
-已有非空结果需根据原始请求补齐 `query.target` 和 `query.hard_conditions`。对有截止日的公告，从已保存的原句或原始页面补入 `recency.deadline_at`。保留原有核查日；证据不足时重新核验或修正分组。原格式的空名单可直接导出。
+原版 JSON 可用原命令直接导出，包括非空名单。两项新版查询字段均缺省时，导出沿用旧快照的核查日期、分组和时效标签，Word 会标明旧版快照。重新导出历史结果时，日期和分组保留原记录。
+
+需要按新版规则核验时，根据原始请求补齐 `query.target` 和 `query.hard_conditions`，将核查日期写成 `YYYY-MM-DD`，并从原始公告或留存原句补上已知的 `recency.deadline_at`。从本轮资料重新核验时，按实际核查日期更新记录。

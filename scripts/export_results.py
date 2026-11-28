@@ -20,6 +20,7 @@ import shutil
 import sys
 import zipfile
 from datetime import date
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -59,7 +60,7 @@ CONDITION_LABELS = {
     "college": "院系",
     "current_open": "当期开放",
 }
-CSV_COLUMNS = [
+LEGACY_CSV_COLUMNS = [
     "name",
     "college",
     "lab",
@@ -82,6 +83,8 @@ CSV_COLUMNS = [
     "query_mode",
     "coverage_statement",
     "checked_at",
+]
+CSV_COLUMNS = LEGACY_CSV_COLUMNS + [
     "kind",
     "deadline_at",
     "evidence",
@@ -154,6 +157,10 @@ def check_url(value, path):
 
 
 def check_snapshot_date(value, path, snapshot):
+    if snapshot is None:
+        if not isinstance(value, str):
+            raise ValueError(f"{path}: expected text")
+        return
     iso_date(value, path)
     if value > snapshot:
         raise ValueError(f"{path}: cannot be later than query.checked_at ({snapshot})")
@@ -163,13 +170,14 @@ def validate_evidence(item, path, statuses, without_evidence, snapshot):
     if not isinstance(item, dict) or item.get("status") not in tuple(statuses):
         raise ValueError(f"{path}.status: expected one of {', '.join(statuses)}")
     required = item["status"] != without_evidence
-    if required or item.get("quote") is not None:
+    if required or (snapshot is not None and item.get("quote") is not None):
         required_text(item.get("quote"), f"{path}.quote")
-    if required or item.get("source") is not None:
-        check_url(item.get("source"), f"{path}.source")
+    source = item.get("source")
+    if required or (source is not None and (snapshot is not None or source != "")):
+        check_url(source, f"{path}.source")
     if item.get("checked_at") is not None:
         check_snapshot_date(item["checked_at"], f"{path}.checked_at", snapshot)
-    if item.get("published_at") is not None:
+    if snapshot is not None and item.get("published_at") is not None:
         required_text(item["published_at"], f"{path}.published_at")
 
 
@@ -196,7 +204,7 @@ def validate_window(recency, path, snapshot):
         raise ValueError(f"{path}.status: expected {expected} on {snapshot}")
 
 
-def validate_candidate(result, path, query, target):
+def validate_candidate(result, path, query, target, snapshot):
     for key in ("college", "direction", "undergrad_statement"):
         required_text(result.get(key), f"{path}.{key}")
     group = result.get("group")
@@ -208,14 +216,16 @@ def validate_candidate(result, path, query, target):
     conditions = result.get("conditions")
     if not isinstance(conditions, dict):
         raise ValueError(f"{path}.conditions: required object")
-    hard = set(query["hard_conditions"])
+    hard = set(query.get("hard_conditions", []))
     required = set(CONDITION_FIELDS) | (hard - {"current_open"})
     missing = sorted(required - conditions.keys())
     if missing:
         raise ValueError(f"{path}.conditions.{missing[0]}: required")
-    for key, condition in conditions.items():
+    fields = conditions if snapshot is not None else CONDITION_FIELDS
+    for key in fields:
+        condition = conditions[key]
         field = f"{path}.conditions.{key}"
-        validate_evidence(condition, field, STATUS_LABELS, "unknown", query["checked_at"])
+        validate_evidence(condition, field, STATUS_LABELS, "unknown", snapshot)
         status = condition["status"]
         if status == "conflicts" and (key in hard or group == "confirmed"):
             raise ValueError(f"{field}.status: conflict incompatible with this result")
@@ -226,9 +236,14 @@ def validate_candidate(result, path, query, target):
 
     recency = result.get("recency")
     field = f"{path}.recency"
-    validate_evidence(recency, field, RECENCY_LABELS, "none_found", query["checked_at"])
+    validate_evidence(recency, field, RECENCY_LABELS, "none_found", snapshot)
     status = recency["status"]
-    validate_window(recency, field, query["checked_at"])
+    if snapshot is not None:
+        validate_window(recency, field, snapshot)
+    elif status in ("not_yet_open", "quota_open") or any(
+        recency.get(key) is not None for key in ("opens_at", "deadline_at")
+    ):
+        raise ValueError(f"{field}: structured application windows require query.target and query.hard_conditions")
     if status == "quota_open":
         if recency.get("checked_at") != query["checked_at"]:
             raise ValueError(f"{field}.checked_at: current quota must be verified on the query date")
@@ -253,7 +268,7 @@ def validate_candidate(result, path, query, target):
         if "url" in application:
             check_url(application["url"], f"{field}.url")
         if application.get("checked_at") is not None:
-            check_snapshot_date(application["checked_at"], f"{field}.checked_at", query["checked_at"])
+            check_snapshot_date(application["checked_at"], f"{field}.checked_at", snapshot)
 
 
 def validate_results(data: dict) -> None:
@@ -263,7 +278,11 @@ def validate_results(data: dict) -> None:
     query = data["query"]
     if query.get("mode") not in tuple(MODE_LABELS):
         raise ValueError("query.mode: must be information or matching")
-    iso_date(query.get("checked_at"), "query.checked_at")
+    required_text(query.get("checked_at"), "query.checked_at")
+    legacy = "target" not in query and "hard_conditions" not in query
+    snapshot = None if legacy else query["checked_at"]
+    if snapshot is not None:
+        iso_date(snapshot, "query.checked_at")
     coverage = query.get("coverage")
     if not isinstance(coverage, dict):
         raise ValueError("query.coverage: required object")
@@ -282,11 +301,10 @@ def validate_results(data: dict) -> None:
     results = data.get("results")
     if not isinstance(results, list):
         raise ValueError("results: required array")
-    # Historical empty snapshots contain no eligibility claims to reclassify.
-    target = query.get("target", None if results else "mentor")
-    if target not in ("mentor", "project", "mixed", "directions"):
+    target = query.get("target")
+    if not legacy and target not in ("mentor", "project", "mixed", "directions"):
         raise ValueError("query.target: set mentor, project, mixed or directions from the original request")
-    hard = query.get("hard_conditions", None if results else [])
+    hard = [] if legacy else query.get("hard_conditions")
     if not isinstance(hard, list) or any(not isinstance(k, str) or not k.strip() for k in hard):
         raise ValueError("query.hard_conditions: list the hard condition keys from the request; use [] for none")
     if len(hard) != len(set(hard)):
@@ -302,7 +320,7 @@ def validate_results(data: dict) -> None:
             raise ValueError(f"{path}: expected object")
         required_text(result.get("name"), f"{path}.name")
         if "checked_at" in result:
-            check_snapshot_date(result["checked_at"], f"{path}.checked_at", query["checked_at"])
+            check_snapshot_date(result["checked_at"], f"{path}.checked_at", snapshot)
         for key in ("lab", "title", "topic", "notes", "fit_notes", "recommendation"):
             if result.get(key) is not None and not isinstance(result[key], str):
                 raise ValueError(f"{path}.{key}: expected text")
@@ -318,15 +336,17 @@ def validate_results(data: dict) -> None:
             required_text(source.get("label"), f"{field}.label")
             check_url(source.get("url"), f"{field}.url")
             if source.get("checked_at") is not None:
-                check_snapshot_date(source["checked_at"], f"{field}.checked_at", query["checked_at"])
+                check_snapshot_date(source["checked_at"], f"{field}.checked_at", snapshot)
         if target == "directions":
             for key in ("explanation", "research_example", "first_question"):
                 required_text(result.get(key), f"{path}.{key}")
+        elif legacy:
+            validate_candidate(result, path, query, None, snapshot)
         else:
             kind = result.get("kind", target)
             if kind not in ("mentor", "project") or target not in (kind, "mixed"):
                 raise ValueError(f"{path}.kind: specify mentor or project consistent with query.target")
-            validate_candidate(result, path, query, kind)
+            validate_candidate(result, path, query, kind, snapshot)
 
 
 def _status_label(result: dict, field: str) -> str:
@@ -348,10 +368,9 @@ DIRECTION_LABELS = {
 
 def evidence_lines(result, query):
     """Yield the same label, text and direct link for both output formats."""
-    entries = [
-        (CONDITION_LABELS.get(key, key), evidence, STATUS_LABELS)
-        for key, evidence in result["conditions"].items()
-    ]
+    conditions = result["conditions"]
+    fields = conditions if "target" in query else CONDITION_FIELDS
+    entries = [(CONDITION_LABELS.get(key, key), conditions[key], STATUS_LABELS) for key in fields]
     entries.append(("时效", result["recency"], RECENCY_LABELS))
     for label, entry, labels in entries:
         parts = [labels[entry["status"]]]
@@ -368,7 +387,7 @@ def evidence_lines(result, query):
         yield label, " · ".join(parts), entry.get("source")
 
 
-def write_csv(data: dict, path: str) -> None:
+def write_csv(data: dict, path: str, *, legacy_columns: bool = False) -> None:
     validate_results(data)
     query = data["query"]
     coverage_statement = query["coverage"]["statement"]
@@ -386,7 +405,7 @@ def write_csv(data: dict, path: str) -> None:
         application = result.get("application", {})
         rows.append(
             {
-                "kind": result.get("kind", query["target"]),
+                "kind": result.get("kind", query.get("target")),
                 "opens_at": result["recency"].get("opens_at"),
                 "deadline_at": result["recency"].get("deadline_at"),
                 "application_quote": application.get("quote"),
@@ -423,7 +442,8 @@ def write_csv(data: dict, path: str) -> None:
                 "checked_at": result.get("checked_at") or query["checked_at"],
             }
         )
-    _write_csv_rows(path, DIRECTION_COLUMNS if directions else CSV_COLUMNS, rows)
+    columns = LEGACY_CSV_COLUMNS if legacy_columns or "target" not in query else CSV_COLUMNS
+    _write_csv_rows(path, DIRECTION_COLUMNS if directions else columns, rows)
 
 
 def write_coverage(data: dict, path: str) -> None:
@@ -445,7 +465,7 @@ def _write_csv_rows(path, columns, rows):
     if parent:
         os.makedirs(parent, exist_ok=True)
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=columns)
+        writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
             # Excel interprets formula prefixes even in a quoted CSV field.
@@ -520,6 +540,9 @@ def _build_docx_parts(data: dict) -> dict:
     if condition_text:
         body.append(_paragraph(_run(f"检索条件：{condition_text}"), 60))
     body.append(_paragraph(_run(f"核查日期：{query['checked_at']}"), 60))
+    if "target" not in query and data["results"]:
+        text = "旧版结果快照。分组与招募时效沿用原记录。"
+        body.append(_paragraph(_run(text), 60))
     if coverage.get("statement"):
         body.append(_paragraph(_run(f"覆盖说明：{coverage['statement']}"), 60))
     for key, label in COVERAGE_LABELS.items():
@@ -569,7 +592,7 @@ def _build_docx_parts(data: dict) -> dict:
             heading = f"{number}. {result['name']}"
             if not directions:
                 heading += f" · {result['college']}"
-                if query["target"] == "mixed":
+                if query.get("target") == "mixed":
                     heading += "（导师）" if result["kind"] == "mentor" else "（项目）"
             body.append(_paragraph(_run(heading, bold=True, size=24), 60, keep_next=True))
             if directions:
@@ -714,11 +737,6 @@ def publish_files(staged: list[Path], out: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    outputs = {
-        "csv": ("results.csv", write_csv),
-        "docx": ("results.docx", write_docx),
-        "coverage": ("coverage.csv", write_coverage),
-    }
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", help="result JSON produced by the skill")
     parser.add_argument("--out-dir", default=".", help="output directory (default: .)")
@@ -728,7 +746,13 @@ def main(argv: list[str] | None = None) -> int:
         help="comma-separated outputs: csv,docx,coverage (default: csv,docx)",
     )
     parser.add_argument("--check", action="store_true", help="validate input without writing files")
+    parser.add_argument("--legacy-csv", action="store_true", help="use the original columns for candidate CSV")
     args = parser.parse_args(argv)
+    outputs = {
+        "csv": ("results.csv", partial(write_csv, legacy_columns=args.legacy_csv)),
+        "docx": ("results.docx", write_docx),
+        "coverage": ("coverage.csv", write_coverage),
+    }
     formats = [item.strip().lower() for item in args.formats.split(",") if item.strip()]
     unknown = [item for item in formats if item not in outputs]
     if unknown:
@@ -739,7 +763,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         data = load_results(args.input)
         if args.check:
-            print(f"OK: {len(data['results'])} results")
+            count = len(data["results"])
+            suffix = ""
+            if "target" not in data["query"] and count:
+                suffix = " (legacy snapshot: original groups and recruitment status)"
+            print(f"OK: {count} results{suffix}")
             return 0
         out = Path(args.out_dir)
         out.mkdir(parents=True, exist_ok=True)

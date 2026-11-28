@@ -39,7 +39,7 @@ python scripts/export_results.py examples/projects.json --out-dir out/projects -
 
 公告给出申请开放日时，技能会区分“尚未开放”和“现在可投”。Word 和候选 CSV 保留申请指引、材料原句及报名入口。可选的 `coverage.csv` 记录本轮查过的范围、数量、失败页面和停止原因，零结果也能复核。
 
-候选 CSV 在同一行保留条件原句和直达链接；Word 可点击每项判断旁的链接核对原文。已有 JSON 的新字段见[旧结果迁移](references/result-format.md#旧结果迁移)。维护者可运行 `python -m unittest discover -s tests -v` 复核分组、日期和两种导出。
+新版候选 CSV 在同一行保留条件原句和直达链接，Word 在相应判断旁提供可点击链接。旧 JSON 可用原命令直接导出，CSV 沿用原列序。维护者可运行 `python -m unittest discover -s tests -v` 复核分组、日期和导出。详见[旧结果兼容](references/result-format.md#旧结果兼容)。
 
 ## 文件说明
 

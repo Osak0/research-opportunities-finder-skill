@@ -19,6 +19,12 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "scripts" / "export_results.py"
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+UPSTREAM_CSV_HEADER = (
+    "name, college, lab, title, direction, topic, undergrad_statement, "
+    "direction_status, undergrad_status, grade_status, school_status, time_status, "
+    "recency_status, unknowns, group, fit_notes, recommendation, sources, notes, "
+    "query_mode, coverage_statement, checked_at"
+).split(", ")
 
 
 def example(name="mentors"):
@@ -29,6 +35,18 @@ def project():
     data = example()
     data["results"] = data["results"][:1]
     data["query"].update(target="project", hard_conditions=["school", "current_open"])
+    return data
+
+
+def legacy_snapshot():
+    data = example("mentors")
+    query = data["query"]
+    del query["target"]
+    del query["hard_conditions"]
+    query["checked_at"] = "2026年11月28日"
+    del data["results"][0]["recency"]["deadline_at"]
+    data["results"][0]["recency"]["checked_at"] = query["checked_at"]
+    data["results"][0]["conditions"]["major"] = "原始记录自定义备注"
     return data
 
 
@@ -218,18 +236,19 @@ class ContractTests(unittest.TestCase):
                 data["query"]["mode"] = "matching"
                 validate_results(data)
 
-    def test_legacy_migration_is_explicit(self):
+    def test_new_contract_requires_both_query_fields(self):
+        for field in ("target", "hard_conditions"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, rf"query\.{field}"):
+                data = example()
+                del data["query"][field]
+                validate_results(data)
+
+    def test_structured_deadline_requires_new_query_fields(self):
         data = example()
         del data["query"]["target"]
         del data["query"]["hard_conditions"]
-        with self.assertRaisesRegex(ValueError, "query.target"):
+        with self.assertRaisesRegex(ValueError, "structured application windows"):
             validate_results(data)
-        data["query"]["target"] = "mentor"
-        with self.assertRaisesRegex(ValueError, "hard_conditions"):
-            validate_results(data)
-        data["results"] = []
-        del data["query"]["target"]
-        validate_results(data)
 
     def test_malformed_field_reports_path(self):
         for field, value in (("name", None), ("unknowns", [None]), ("group", {})):
@@ -270,6 +289,34 @@ class ExportTests(unittest.TestCase):
             rels = ET.fromstring(z.read("word/_rels/document.xml.rels"))
         targets = {r.get("Id"): r.get("Target") for r in rels}
         return rows, doc, targets
+
+    def test_original_cli_exports_nonempty_legacy_snapshot(self):
+        data = legacy_snapshot()
+        rows, doc, targets = self.export(data)
+        self.assertEqual(list(rows[0]), UPSTREAM_CSV_HEADER)
+        self.assertEqual([row["group"] for row in rows], ["明确匹配", "资格待确认"])
+        self.assertEqual(rows[0]["recency_status"], "明确有效期（未截止）")
+        self.assertEqual(rows[0]["checked_at"], data["query"]["checked_at"])
+        self.assertIn("旧版结果快照", "".join(doc.itertext()))
+        self.assertIn("https://example.org/team", targets.values())
+
+    def test_original_header_only_for_legacy_empty_export(self):
+        data = legacy_snapshot()
+        data["results"] = []
+        proc = self.cli(data, "--formats", "csv")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with (self.out / "results.csv").open(encoding="utf-8-sig", newline="") as f:
+            self.assertEqual(list(csv.reader(f)), [UPSTREAM_CSV_HEADER])
+
+    def test_fixed_column_consumers_can_read_new_candidate_results(self):
+        data = example("projects")
+        proc = self.cli(data, "--legacy-csv", "--formats", "csv,docx")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with (self.out / "results.csv").open(encoding="utf-8-sig", newline="") as f:
+            self.assertEqual(csv.DictReader(f).fieldnames, UPSTREAM_CSV_HEADER)
+        with zipfile.ZipFile(self.out / "results.docx") as doc:
+            self.assertIn(data["results"][0]["application"]["url"],
+                          doc.read("word/_rels/document.xml.rels").decode())
 
     def test_open_external_undergraduate_project_exports_proof(self):
         data = project()
