@@ -23,6 +23,24 @@ Skill 按 [结果格式](references/result-format.md) 和 [JSON Schema](assets/r
 python scripts/export_results.py results.json --out-dir out --formats csv,docx
 ```
 
+可先运行仓库内的虚构样例。两个输出目录分别保存导师名单与方向卡片。
+
+```bash
+python scripts/export_results.py examples/mentors.json --check
+python scripts/export_results.py examples/mentors.json --out-dir out/mentors
+python scripts/export_results.py examples/directions.json --out-dir out/directions
+```
+
+查看项目申请方式和检索覆盖情况，可以运行下面的示例。
+
+```bash
+python scripts/export_results.py examples/projects.json --out-dir out/projects --formats csv,docx,coverage
+```
+
+公告给出申请开放日时，技能会区分“尚未开放”和“现在可投”。Word 和候选 CSV 保留申请指引、材料原句及报名入口。可选的 `coverage.csv` 记录本轮查过的范围、数量、失败页面和停止原因，零结果也能复核。
+
+新版候选 CSV 在同一行保留条件原句和直达链接，Word 在相应判断旁提供可点击链接。旧 JSON 可用原命令直接导出，CSV 沿用原列序。维护者可运行 `python -m unittest discover -s tests -v` 复核分组、日期和导出。详见[旧结果兼容](references/result-format.md#旧结果兼容)。
+
 ## 文件说明
 
 | 文件 | 用途 |

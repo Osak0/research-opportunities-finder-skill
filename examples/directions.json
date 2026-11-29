@@ -1,0 +1,27 @@
+{
+  "query": {
+    "mode": "information",
+    "checked_at": "2026-11-28",
+    "coverage": {
+      "statement": "演示数据，名称、引文和链接均为虚构。",
+      "stop_reason": "示例结束"
+    },
+    "target": "directions",
+    "hard_conditions": [],
+    "text": "想了解城市遥感的研究方向"
+  },
+  "results": [
+    {
+      "name": "城市热岛遥感",
+      "explanation": "通过卫星观测比较城区与郊区的地表温度。",
+      "research_example": "演示课题将夏季温度分布与绿地覆盖对照，研究街区间的差异。",
+      "first_question": "同一天，公园和邻近商业街的地表温度相差多少？",
+      "sources": [
+        {
+          "label": "虚构课题说明",
+          "url": "https://example.org/urban-heat"
+        }
+      ]
+    }
+  ]
+}
